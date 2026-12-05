@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 
 from joule import ai, drafts, filters, scan_alerts, score
@@ -323,6 +324,30 @@ class Scanner:
             self._insert(db, candidate, ctx.preferences, counts)
 
         await asyncio.gather(*map(add, new))
+        if source == "freehire":
+            links = {candidate.source_id: candidate.link for candidate in candidates}
+
+            async def repair(slug):
+                link = links.get(slug)
+                if not link:
+                    async with limit:
+                        try:
+                            link = await freehire.application_link(ctx.client, slug)
+                        except httpx.HTTPError as error:
+                            counts["errors"].append(f"FreeHire link for {slug}: {error}")
+                            return
+                if link:
+                    with db:
+                        db.execute(
+                            "UPDATE jobs SET link=? WHERE source='freehire' "
+                            "AND source_id=? AND link=''",
+                            (link, slug),
+                        )
+
+            missing = db.execute(
+                "SELECT source_id FROM jobs WHERE source='freehire' AND link=''"
+            ).fetchall()
+            await asyncio.gather(*(repair(row["source_id"]) for row in missing))
 
     def _insert(self, db, candidate, preferences, counts):
         primary = None
