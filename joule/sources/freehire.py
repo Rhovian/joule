@@ -1,9 +1,24 @@
+from urllib.parse import quote
+
 import httpx
 
 from joule.filters import normalize_location
 from joule.sources import Candidate
 
-JOBS_URL = "https://freehire.me/api/v1/agent/jobs/search"
+API_URL = "https://freehire.me/api/v1"
+JOBS_URL = f"{API_URL}/agent/jobs/search"
+
+
+def _link(node: dict) -> str:
+    return node.get("apply_url") or node.get("url") or ""
+
+
+async def application_link(client: httpx.AsyncClient, slug: str) -> str:
+    response = await client.get(f"{API_URL}/jobs/{quote(slug, safe='')}")
+    if response.status_code == 404:
+        return ""
+    response.raise_for_status()
+    return _link(response.json()["data"])
 
 
 async def search(client: httpx.AsyncClient, roles: list[str]) -> list[Candidate]:
@@ -32,7 +47,7 @@ async def search(client: httpx.AsyncClient, roles: list[str]) -> list[Candidate]
                 candidates[id] = Candidate(
                     source="freehire",
                     source_id=id,
-                    link=node["url"],
+                    link=_link(node),
                     title=node["title"],
                     company=node.get("company"),
                     description=node.get("description"),
