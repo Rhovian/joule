@@ -161,7 +161,9 @@ def test_email_rejections_and_informational_mail_preserve_history_and_dedup(
             with closing(connect(db_path)) as db, db:
                 move(db, 1, MoveRequest(stage="offer"))
         return schema(
-            action="reject"
+            action="screen"
+            if "Screening invitation" in prompt
+            else "reject"
             if "Update" in prompt or "Another next step" in prompt
             else "received"
             if "Acknowledgement" in prompt or "Retry" in prompt
@@ -324,6 +326,16 @@ def test_email_rejections_and_informational_mail_preserve_history_and_dedup(
             if args[0] == "FETCH"
         )
         assert ["SEARCH", "UID", "12:*"] in server.uid_requests
+        server.messages[14] = message("Screening invitation", "talent@phantom.com")
+        server.messages[15] = message("Screening invitation to later stage")
+        check()
+        screened = client.get("/api/pipeline/2").json()
+        assert screened["stage"] == "screen" and screened["how"] == "auto"
+        assert "Screening invitation" in screened["history"][-1]["note"]
+        assert client.get("/api/pipeline/1").json()["stage"] == "offer"
+        server.messages[16] = server.messages[14]
+        check()
+        assert client.get("/api/pipeline/2").json() == screened
         server.drop_on_login = True
         check()
         transport_state = client.get("/api/email").json()["state"]
