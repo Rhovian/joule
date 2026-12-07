@@ -197,6 +197,53 @@ def test_workingnomads_application_url_capture_and_refresh(setup, monkeypatch):
     assert resolve(apply_url)["id"] == before["id"]
 
 
+def test_freehire_scan_repairs_blank_links(setup, monkeypatch):
+    _, scanner, _, rows, run = setup
+    root = "https://freehire.me/api/v1"
+    apply = f"{root}/go"
+
+    async def get(url, **kwargs):
+        if url == f"{root}/agent/jobs/search":
+            return httpx.Response(
+                200,
+                request=httpx.Request("GET", url),
+                json={
+                    "data": [
+                        {
+                            "public_slug": "listed",
+                            "title": "Engineer",
+                            "url": "",
+                            "apply_url": f"{apply}/listed",
+                        }
+                    ]
+                },
+            )
+        assert url == f"{root}/jobs/unlisted"
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"data": {"url": "", "apply_url": f"{apply}/unlisted"}},
+        )
+
+    monkeypatch.setattr(scanner.client, "get", get)
+    with closing(connect(scanner.path)) as db, db:
+        db.executemany(
+            "INSERT INTO jobs (source, source_id, title, link, first_seen_at, state) "
+            "VALUES ('freehire', ?, 'Engineer', ?, '2026-10-08', 'applied')",
+            [("listed", ""), ("unlisted", ""), ("intact", "https://example.com/job")],
+        )
+    before = rows()
+    run(["freehire"])
+    expected = [
+        before[0] | {"link": f"{apply}/listed"},
+        before[1] | {"link": f"{apply}/unlisted"},
+        before[2],
+    ]
+    assert rows() == expected
+    run(["freehire"])
+    assert rows() == expected
+
+
 def test_age_cutoff_enrichment_then_seen_ids(setup):
     client, _scanner, calls, rows, run = setup
     assert run(["hotfix"])[0] is False
